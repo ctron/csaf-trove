@@ -27,17 +27,23 @@ use crate::models::{
 use crate::pipeline::sync::RetrievalFailure;
 use anyhow::Result;
 use cache::{CacheConfig, CveSearchCache, SummaryIndex};
-use csaf_trove_common::{Paginated, SyncPoint};
+use csaf_trove_common::{Paginated, SyncPoint, provider_metadata::MetadataReport};
 use db::DbPool;
 pub use documents::ProviderInfo;
 use futures_util::{StreamExt, TryStreamExt, stream};
 use provider::{ProviderDir, ProviderKey, read_json, write_json};
 use std::{
     collections::BTreeMap,
+    io::{BufWriter, Write},
     path::{Path, PathBuf},
     sync::Arc,
 };
+use tempfile::NamedTempFile;
 use time::{Duration, OffsetDateTime};
+use tokio::task::spawn_blocking;
+
+/// File holding the latest discovery report in each provider's results directory.
+const METADATA_REPORT: &str = "metadata-discovery.json";
 
 /// Manages on-disk persistence for repos, state, results, and metrics.
 pub struct Storage {
@@ -572,6 +578,28 @@ impl Storage {
     pub async fn save_provider_info(&self, domain: &str, info: &ProviderInfo) -> Result<()> {
         let db = self.db.get(domain).await?;
         documents::save_provider_info(&db, info).await
+    }
+
+    /// Atomically replaces the report so dashboard reads always see a complete check.
+    pub async fn save_metadata_report(&self, domain: &str, report: MetadataReport) -> Result<()> {
+        let directory = self.results_dir(domain);
+        directory.ensure().await?;
+        spawn_blocking(move || -> Result<()> {
+            let mut file = NamedTempFile::new_in(directory.path())?;
+            {
+                let mut writer = BufWriter::new(file.as_file_mut());
+                serde_json::to_writer(&mut writer, &report)?;
+                writer.flush()?;
+            }
+            file.persist(directory.file(METADATA_REPORT))?;
+            Ok(())
+        })
+        .await?
+    }
+
+    /// Returns the recorded discovery check, if this provider has synced since capture was added.
+    pub async fn load_metadata_report(&self, domain: &str) -> Result<Option<MetadataReport>> {
+        self.results_dir(domain).read_json(METADATA_REPORT).await
     }
 
     /// Loads provider metadata info for a single provider.

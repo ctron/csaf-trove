@@ -1,3 +1,4 @@
+use super::{overview::CsafVersions, provider_metadata::ProviderMetadataTab};
 use crate::{
     components::{
         alert::{Alert, AlertVariant},
@@ -116,9 +117,9 @@ fn ProviderDetailView(detail: ProviderDetail) -> impl IntoView {
     let tests = summary.top_failing_tests;
     let document_count = summary.document_count;
     let failing_test_count = tests.len() as u64;
+    let distribution_count = distributions.len() as u64;
     let provider_url = format!("/providers/{}", encode_path_segment(&summary.provider));
     let domain = summary.provider.clone();
-    let sync_href = format!("/sync/{}", encode_path_segment(&domain));
 
     let (active_tab, set_active_tab) = signal("documents".to_string());
 
@@ -129,8 +130,7 @@ fn ProviderDetailView(detail: ProviderDetail) -> impl IntoView {
             </div>
         })}
 
-        // Two-card grid
-        <div class="grid grid-cols-1 gap-6 md:grid-cols-2 mb-6">
+        <div class="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3 mb-6">
             // Overview card
             <div class="bg-white rounded-lg shadow-md dark:bg-gray-800 p-6">
                 <h2 class="text-sm font-medium text-gray-500 dark:text-gray-400 mb-4">"Overview"</h2>
@@ -164,13 +164,6 @@ fn ProviderDetailView(detail: ProviderDetail) -> impl IntoView {
                     }).collect::<Vec<_>>()}
                 </div>
 
-                <div class="border-t border-gray-200 dark:border-gray-700 pt-4 mt-4">
-                    <h3 class="text-sm font-medium text-gray-500 dark:text-gray-400 mb-1">"CSAF versions"</h3>
-                    <crate::pages::overview::CsafVersions counts=summary.csaf_versions.clone() />
-                </div>
-                <div class="border-t border-gray-200 dark:border-gray-700 pt-4 mt-4">
-                    <a href={sync_href} class="text-sm text-blue-600 dark:text-blue-400 hover:underline">"Sync History \u{2192}"</a>
-                </div>
             </div>
 
             // Validation card
@@ -181,12 +174,12 @@ fn ProviderDetailView(detail: ProviderDetail) -> impl IntoView {
                 {profile_row("Extended", summary.profiles.extended.clone())}
                 {profile_row("Full", summary.profiles.full)}
             </div>
-        </div>
 
-        // Distribution health card (only when distributions are available)
-        {(!distributions.is_empty()).then(|| view! {
-            <DistributionsCard distributions=distributions />
-        })}
+            <div class="bg-white rounded-lg shadow-md dark:bg-gray-800 p-6">
+                <h2 class="text-sm font-medium text-gray-500 dark:text-gray-400 mb-4">"CSAF versions"</h2>
+                <CsafVersions counts=summary.csaf_versions />
+            </div>
+        </div>
 
         // Content tabs
         <ContentTabs>
@@ -200,17 +193,35 @@ fn ProviderDetailView(detail: ProviderDetail) -> impl IntoView {
                 count=Signal::derive(move || Some(failing_test_count))
                 on_click=Callback::new(move |_| set_active_tab.set("tests".to_string()))
             >"Failing Tests"</ContentTab>
+            <ContentTab
+                active=Signal::derive(move || active_tab.get() == "distributions")
+                count=Signal::derive(move || Some(distribution_count))
+                on_click=Callback::new(move |_| set_active_tab.set("distributions".to_string()))
+            >"Distributions"</ContentTab>
+            <ContentTab
+                active=Signal::derive(move || active_tab.get() == "discovery")
+                on_click=Callback::new(move |_| set_active_tab.set("discovery".to_string()))
+            >"Discovery"</ContentTab>
+            <ContentTab
+                active=Signal::derive(move || active_tab.get() == "metadata")
+                on_click=Callback::new(move |_| set_active_tab.set("metadata".to_string()))
+            >"Metadata"</ContentTab>
         </ContentTabs>
 
         // Tab content
         <div>
             {move || {
                 let tab = active_tab.get();
-                if tab == "documents" {
-                    view! { <DocumentsTable domain=domain.clone() /> }.into_any()
-                } else {
-                    let tests = tests.clone();
-                    view! { <FailingTestsView tests=tests /> }.into_any()
+                match tab.as_str() {
+                    "documents" => view! { <DocumentsTable domain=domain.clone() /> }.into_any(),
+                    "distributions" => view! {
+                        <DistributionsTable distributions=distributions.clone() />
+                    }.into_any(),
+                    "metadata" | "discovery" => {
+                        let discovery = tab == "discovery";
+                        view! { <ProviderMetadataTab domain=domain.clone() discovery=discovery /> }.into_any()
+                    }
+                    _ => view! { <FailingTestsView tests=tests.clone() /> }.into_any(),
                 }
             }}
         </div>
@@ -278,12 +289,20 @@ fn rate_badge(rate: Option<f64>) -> impl IntoView {
     }
 }
 
-/// Renders a table card showing per-distribution health metrics.
+/// Renders per-distribution health metrics.
 #[component]
-fn DistributionsCard(distributions: Vec<DistributionHealth>) -> impl IntoView {
+fn DistributionsTable(distributions: Vec<DistributionHealth>) -> impl IntoView {
+    if distributions.is_empty() {
+        return view! {
+            <p class="py-12 text-center text-gray-500 dark:text-gray-400">
+                "No distribution health data available."
+            </p>
+        }
+        .into_any();
+    }
+
     view! {
-        <div class="bg-white rounded-lg shadow-md dark:bg-gray-800 p-6 mb-6">
-            <h2 class="text-sm font-medium text-gray-500 dark:text-gray-400 mb-4">"Distributions"</h2>
+        <section aria-label="Distribution health">
             <Table>
                 <Thead>
                     <tr>
@@ -346,8 +365,9 @@ fn DistributionsCard(distributions: Vec<DistributionHealth>) -> impl IntoView {
                     }).collect::<Vec<_>>()}
                 </Tbody>
             </Table>
-        </div>
+        </section>
     }
+    .into_any()
 }
 
 /// Renders an index size, retaining exact bytes in the tooltip.

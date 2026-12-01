@@ -19,6 +19,7 @@ bytes = "1"
 actix-web-static-files = { version = "4", features = ["static-files-03"] }
 actix-ws = "0.4"
 anyhow = "1"
+async-trait = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
 console_error_panic_hook = "0.1"
@@ -34,6 +35,7 @@ governor = "0.10"
 gloo-net = "0.7"
 gloo-timers = { version = "0.4", features = ["futures"] }
 hex = "0.4"
+hickory-resolver = { version = "0.26", features = ["tokio"] }
 hmac = "0.13"
 http = "1"
 humantime = "2"
@@ -51,6 +53,7 @@ rmcp = "3"
 rmcp-actix-web = "0.13"
 sea-orm = { version = "2.0", features = ["sqlx-sqlite", "runtime-tokio-native-tls", "with-time"] }
 sea-orm-migration = { version = "2.0", features = ["sqlx-sqlite", "runtime-tokio-native-tls"] }
+sectxtlib = "0.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 similar = "3"

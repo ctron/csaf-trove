@@ -12,7 +12,9 @@ use crate::{
     storage::versions::RawDocument,
 };
 use actix_web::{HttpRequest, HttpResponse, web};
+use csaf_trove_common::provider_metadata::ProviderMetadataView;
 use serde::Deserialize;
+use url::Url;
 
 /// Returns all provider summaries as JSON, including placeholders for sources awaiting first sync.
 pub async fn list(state: web::Data<AppState>) -> Result<HttpResponse, ApiError> {
@@ -70,6 +72,25 @@ pub async fn detail(
         .await?
         .or_not_found()?;
     Ok(HttpResponse::Ok().json(detail))
+}
+
+/// Returns the latest provider metadata discovery report without contacting the provider.
+pub async fn metadata(
+    state: web::Data<AppState>,
+    domain: web::Path<String>,
+) -> Result<HttpResponse, ApiError> {
+    let domain = domain.into_inner();
+    if !state.sources.read().await.contains_key(&domain)
+        && !state.storage.has_provider_data(&domain)
+    {
+        return Ok(HttpResponse::NotFound().finish());
+    }
+    let report = state.storage.load_metadata_report(&domain).await?;
+    let configured_url = Url::parse(&domain).is_ok().then_some(domain);
+    Ok(HttpResponse::Ok().json(ProviderMetadataView {
+        configured_url,
+        report,
+    }))
 }
 
 /// Loads a provider's detail view, or a placeholder for a known source awaiting its first sync.
@@ -338,6 +359,7 @@ mod tests {
     use super::*;
     use crate::{
         AppState,
+        models::source::Source,
         pipeline::sync::RetrievalFailure,
         storage::{
             ProviderInfo,
@@ -345,7 +367,71 @@ mod tests {
         },
     };
     use actix_web::{App, ResponseError, http::StatusCode, test, test::TestRequest, web};
+    use csaf_trove_common::provider_metadata::{
+        DiscoveryAttempt, DiscoveryMethod, DiscoveryStatus, MetadataReport, MetadataSourceText,
+    };
     use std::fs;
+    use time::OffsetDateTime;
+
+    /// Direct URL providers expose empty and failed discovery reports before the first sync succeeds.
+    #[actix_web::test]
+    async fn metadata_returns_latest_report_without_a_successful_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::for_test(dir.path());
+        let domain = "https://example.com/provider-metadata.json";
+        let source: Source = serde_json::from_value(serde_json::json!({"domain": domain})).unwrap();
+        state.sources.write().await.insert(domain.into(), source);
+        let app = test::init_service(
+            App::new()
+                .app_data(web::Data::from(state.clone()))
+                .configure(super::super::config),
+        )
+        .await;
+        let response = test::call_service(
+            &app,
+            TestRequest::get()
+                .uri("/providers/unknown.example/metadata")
+                .to_request(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        let url = "/providers/https%3A%2F%2Fexample.com%2Fprovider-metadata.json/metadata";
+        let request = || TestRequest::get().uri(url).to_request();
+        let view: ProviderMetadataView = test::call_and_read_body_json(&app, request()).await;
+        assert_eq!(view.configured_url.as_deref(), Some(domain));
+        assert!(view.report.is_none());
+
+        let invalid = "  { invalid\n";
+        state
+            .storage
+            .save_metadata_report(
+                domain,
+                MetadataReport {
+                    checked_at: OffsetDateTime::now_utc(),
+                    selected: None,
+                    source: Some(MetadataSourceText {
+                        url: domain.into(),
+                        text: invalid.into(),
+                    }),
+                    attempts: vec![DiscoveryAttempt {
+                        method: DiscoveryMethod::ConfiguredUrl,
+                        target: domain.into(),
+                        status: DiscoveryStatus::Error,
+                        message: Some("Invalid provider metadata.".into()),
+                        metadata_url: Some(domain.into()),
+                        security_txt: None,
+                        dns_records: vec![],
+                    }],
+                },
+            )
+            .await
+            .unwrap();
+        let view: ProviderMetadataView = test::call_and_read_body_json(&app, request()).await;
+        let report = view.report.unwrap();
+        assert_eq!(report.attempts[0].status, DiscoveryStatus::Error);
+        assert_eq!(report.source.unwrap().text, invalid);
+    }
 
     /// Provider metadata fixture with the given mirrors flag.
     fn provider_info(mirror_on_aggregators: bool) -> ProviderInfo {

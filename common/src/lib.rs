@@ -4,6 +4,7 @@ pub mod document_checks;
 pub mod document_content;
 pub mod endpoints;
 pub mod overview;
+pub mod provider_metadata;
 pub mod startup;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;

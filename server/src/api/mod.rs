@@ -26,6 +26,7 @@ pub fn config(cfg: &mut web::ServiceConfig) {
             .route("/{domain}", web::get().to(providers::detail))
             .route("/{domain}", web::delete().to(providers::delete))
             .route("/{domain}/history", web::get().to(providers::history))
+            .route("/{domain}/metadata", web::get().to(providers::metadata))
             .route("/{domain}/document", web::get().to(providers::documents))
             .route(
                 "/{domain}/document/{tracking_id}",

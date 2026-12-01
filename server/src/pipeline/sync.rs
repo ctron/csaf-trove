@@ -1,6 +1,7 @@
 use super::{
     index::MeasuredIndexSource,
     membership::{DistributionMembership, MembershipSource},
+    metadata::discover,
     store::{TroveStoreError, TroveStoreVisitor},
 };
 use crate::{
@@ -15,7 +16,6 @@ use csaf_walker::{
         retrieve::RetrievalError,
     },
     discover::{DiscoveredAdvisory, DistributionContext},
-    metadata::MetadataRetriever,
     model::metadata::TlpLabel,
     retrieve::{RetrievalContext, RetrievedAdvisory, RetrievedVisitor, RetrievingVisitor},
     source::{HttpOptions, HttpSource, HttpSourceError, Source},
@@ -221,7 +221,11 @@ pub async fn sync_provider(
         .timeout(std::time::Duration::from_secs(30))
         .build()?;
     let fetcher = Fetcher::from(client);
-    let metadata = MetadataRetriever::new(domain);
+    let (report, metadata) = discover(&fetcher, domain).await;
+    if let Err(err) = state.storage.save_metadata_report(domain, report).await {
+        tracing::warn!("{domain}: failed to save provider metadata discovery: {err:#}");
+    }
+    let metadata = metadata?;
 
     let membership = Arc::new(Mutex::new(DistributionMembership::new()));
     let distribution_sizes = Arc::new(Mutex::new(BTreeMap::new()));
