@@ -4,6 +4,7 @@ api_token_file = "{{ csaf_trove_api_token_file }}"
 
 [data]
 dir = "{{ csaf_trove_data_dir }}"
+git_strict_object_creation = {{ csaf_trove_git_strict_object_creation | bool | lower }}
 
 [github]
 repo = "{{ csaf_trove_github_source_repo }}"

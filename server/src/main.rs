@@ -128,10 +128,22 @@ pub struct DataConfig {
     /// Flush in-memory Git objects to a packfile after buffering this many bytes.
     #[serde(default = "default_git_pack_threshold")]
     pub git_pack_threshold: ByteSize,
+    /// Verify that every object a new tree or commit references exists, with the right type.
+    ///
+    /// This is libgit2's default. For large repositories with delta-compressed packs it costs
+    /// a lot of transient memory when writing the tree of a commit, since every tree entry is
+    /// looked up. All referenced objects are written by the server itself, so turning it off
+    /// is safe unless the repository is corrupted.
+    #[serde(default = "default_git_strict_object_creation")]
+    pub git_strict_object_creation: bool,
 }
 
 fn default_git_pack_threshold() -> ByteSize {
     ByteSize::mib(128)
+}
+
+fn default_git_strict_object_creation() -> bool {
+    true
 }
 
 /// GitHub integration configuration.
@@ -440,6 +452,12 @@ async fn main() -> Result<()> {
 
     let listen = config.server.listen.clone();
     let data_dir = config.data.dir.clone();
+
+    // A process-global libgit2 option, so it's set once before any repository is used.
+    git2::opts::strict_object_creation(config.data.git_strict_object_creation);
+    if !config.data.git_strict_object_creation {
+        tracing::info!("Strict Git object creation is disabled");
+    }
 
     let storage =
         Storage::with_cache(&data_dir, &config.cache).context("Failed to initialize storage")?;

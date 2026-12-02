@@ -21,6 +21,10 @@ csaf_trove_bin_dir: "/usr/local/bin"
 csaf_trove_config_dir: "/etc/csaf-trove"
 csaf_trove_data_dir: "/var/lib/csaf-trove"
 
+# Let libgit2 verify every object a new tree references (its default). Turning this off saves
+# a large transient memory peak when committing big provider snapshots on small hosts.
+csaf_trove_git_strict_object_creation: true
+
 # Server configuration.
 csaf_trove_listen: "127.0.0.1:8080"
 
