@@ -125,25 +125,34 @@ pub struct ServerConfig {
 pub struct DataConfig {
     /// Root directory for repos, state, results, and metrics.
     pub dir: PathBuf,
+    /// Git storage settings.
+    #[serde(default)]
+    pub git: GitConfig,
+}
+
+/// Git storage configuration.
+#[derive(Debug, Deserialize)]
+pub struct GitConfig {
     /// Flush in-memory Git objects to a packfile after buffering this many bytes.
-    #[serde(default = "default_git_pack_threshold")]
-    pub git_pack_threshold: ByteSize,
+    #[serde(default = "default::git_pack_threshold")]
+    pub pack_threshold: ByteSize,
     /// Verify that every object a new tree or commit references exists, with the right type.
     ///
     /// This is libgit2's default. For large repositories with delta-compressed packs it costs
     /// a lot of transient memory when writing the tree of a commit, since every tree entry is
     /// looked up. All referenced objects are written by the server itself, so turning it off
     /// is safe unless the repository is corrupted.
-    #[serde(default = "default_git_strict_object_creation")]
-    pub git_strict_object_creation: bool,
+    #[serde(default = "default::git_strict_object_creation")]
+    pub strict_object_creation: bool,
 }
 
-fn default_git_pack_threshold() -> ByteSize {
-    ByteSize::mib(128)
-}
-
-fn default_git_strict_object_creation() -> bool {
-    true
+impl Default for GitConfig {
+    fn default() -> Self {
+        Self {
+            pack_threshold: default::git_pack_threshold(),
+            strict_object_creation: default::git_strict_object_creation(),
+        }
+    }
 }
 
 /// GitHub integration configuration.
@@ -154,31 +163,45 @@ pub struct GithubConfig {
     /// Path to the file containing the webhook secret for GitHub signature verification.
     pub webhook_secret_file: Option<PathBuf>,
     /// Interval between polling GitHub for config changes (e.g. `5m`).
-    #[serde(default = "default_poll_interval", with = "humantime_serde")]
+    #[serde(default = "default::poll_interval", with = "humantime_serde")]
     pub poll_interval: Duration,
-}
-
-fn default_poll_interval() -> Duration {
-    Duration::from_secs(300)
 }
 
 /// Scheduler configuration.
 #[derive(Debug, Deserialize)]
 pub struct SchedulerConfig {
     /// Interval between full sync runs (e.g. `1d`, `12h`).
-    #[serde(default = "default_sync_interval", with = "humantime_serde")]
+    #[serde(default = "default::sync_interval", with = "humantime_serde")]
     pub sync_interval: Duration,
     /// Maximum providers syncing in parallel.
-    #[serde(default = "default_max_concurrent")]
+    #[serde(default = "default::max_concurrent")]
     pub max_concurrent: u32,
 }
 
-fn default_sync_interval() -> Duration {
-    Duration::from_secs(86400)
-}
+/// Default values of the configuration.
+mod default {
+    use bytesize::ByteSize;
+    use std::time::Duration;
 
-fn default_max_concurrent() -> u32 {
-    5
+    pub const fn git_pack_threshold() -> ByteSize {
+        ByteSize::mib(128)
+    }
+
+    pub const fn git_strict_object_creation() -> bool {
+        true
+    }
+
+    pub const fn poll_interval() -> Duration {
+        Duration::from_secs(300)
+    }
+
+    pub const fn sync_interval() -> Duration {
+        Duration::from_secs(86400)
+    }
+
+    pub const fn max_concurrent() -> u32 {
+        5
+    }
 }
 
 /// Shared application state accessible from handlers and the scheduler.
@@ -454,8 +477,8 @@ async fn main() -> Result<()> {
     let data_dir = config.data.dir.clone();
 
     // A process-global libgit2 option, so it's set once before any repository is used.
-    git2::opts::strict_object_creation(config.data.git_strict_object_creation);
-    if !config.data.git_strict_object_creation {
+    git2::opts::strict_object_creation(config.data.git.strict_object_creation);
+    if !config.data.git.strict_object_creation {
         tracing::info!("Strict Git object creation is disabled");
     }
 

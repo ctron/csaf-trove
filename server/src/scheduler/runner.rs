@@ -375,7 +375,7 @@ async fn run_pipeline(state: &Arc<AppState>, source: &Source) -> Result<()> {
                 now.hour(),
                 now.minute(),
             );
-            let pack_threshold = state.config.data.git_pack_threshold.0;
+            let pack_threshold = state.config.data.git.pack_threshold.0;
             let progress = BlockingProgress::new();
             let cb = progress.callback();
             progress
