@@ -17,8 +17,8 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use git2::{
-    Blob, BranchType, Delta, ErrorCode, Index, IndexEntry, IndexTime, Mempack, Odb, Oid,
-    PackBuilder, Repository, Signature, Tree,
+    Blob, BranchType, Delta, ErrorCode, Index, IndexEntry, IndexTime, Mempack, ObjectType, Odb,
+    Oid, PackBuilder, Repository, Signature, Tree,
 };
 use serde::Deserialize;
 use walkdir::WalkDir;
@@ -239,14 +239,23 @@ fn commit_all_reopening(
                     }
                 }
             }
-            if logical != relative {
+            let previous = index.get_path(&logical, 0).map(|entry| entry.id);
+            let (oid, stored, size) = if logical != relative {
                 ensure!(
                     !worktree_path.join(&logical).exists(),
                     "Both plain and compressed scratch files exist: {}",
                     logical.display()
                 );
                 let data = scratch::read(entry.path())?;
-                buffered_bytes += data.len() as u64;
+                let oid = Oid::hash_object(ObjectType::Blob, &data)?;
+                if previous == Some(oid) {
+                    staged += 1;
+                    progress(staged, total);
+                    continue;
+                }
+                // Hash before writing: a blob stored in an earlier pack or already buffered
+                // in this batch must not be packed again.
+                let stored = odb.exists(oid);
                 let entry = index.get_path(&logical, 0).unwrap_or(IndexEntry {
                     ctime: IndexTime::new(0, 0),
                     mtime: IndexTime::new(0, 0),
@@ -266,16 +275,27 @@ fn commit_all_reopening(
                         .to_vec(),
                 });
                 index.add_frombuffer(&entry, &data)?;
+                (oid, stored, data.len() as u64)
             } else {
-                buffered_bytes += entry.metadata()?.len();
+                let oid = Oid::hash_file(ObjectType::Blob, entry.path())?;
+                if previous == Some(oid) {
+                    staged += 1;
+                    progress(staged, total);
+                    continue;
+                }
+                let stored = odb.exists(oid);
                 index.add_path(relative)?;
-            }
-            buffered_objects.push(
-                index
-                    .get_path(&logical, 0)
-                    .context("Missing staged index entry")?
-                    .id,
+                (oid, stored, entry.metadata()?.len())
+            };
+            ensure!(
+                index.get_path(&logical, 0).map(|entry| entry.id) == Some(oid),
+                "Staged blob does not match its hash: {}",
+                logical.display()
             );
+            if !stored {
+                buffered_bytes += size;
+                buffered_objects.push(oid);
+            }
             staged += 1;
             progress(staged, total);
 
@@ -802,6 +822,88 @@ mod tests {
                     };
                     assert_eq!(blob.content(), expected.as_bytes());
                 }
+            }
+        }
+    }
+
+    /// Re-downloaded identical files and already stored content are not packed again.
+    #[test]
+    fn commit_skips_blobs_already_stored() {
+        for threshold in [1, u64::MAX] {
+            let dir = tempfile::tempdir().unwrap();
+            let bare_path = dir.path().join("repo.git");
+            let work_path = dir.path().join("work");
+            let write_all = |work: &Path| {
+                for i in 0..16 {
+                    let path = format!("example.com/advisories/{i}.json");
+                    let content = format!("document {i}");
+                    scratch::write(work, Path::new(&path), content.as_bytes()).unwrap();
+                    fs::write(work.join(&path).with_added_extension("sha256"), &content).unwrap();
+                }
+            };
+            let prepared = prepare_worktree(&bare_path, &work_path).unwrap();
+            write_all(&work_path);
+            assert!(commit_all(&prepared, "initial").unwrap());
+            let before = pack_files(&bare_path);
+
+            let prepared = prepare_worktree(&bare_path, &work_path).unwrap();
+            write_all(&work_path);
+            assert!(
+                !commit_all_with_progress(&prepared, "unchanged", threshold, |_, _| {}).unwrap()
+            );
+            assert_eq!(pack_files(&bare_path), before);
+
+            let prepared = prepare_worktree(&bare_path, &work_path).unwrap();
+            write_all(&work_path);
+            // Same content under a new path, and twice within one batch.
+            for name in ["copy.json", "copy2.json"] {
+                scratch::write(
+                    &work_path,
+                    Path::new(&format!("example.com/advisories/{name}")),
+                    b"document 0",
+                )
+                .unwrap();
+            }
+            for name in ["new.json", "new2.json"] {
+                scratch::write(
+                    &work_path,
+                    Path::new(&format!("example.com/advisories/{name}")),
+                    b"new",
+                )
+                .unwrap();
+            }
+            assert!(commit_all_with_progress(&prepared, "added", threshold, |_, _| {}).unwrap());
+            let added: Vec<_> = pack_files(&bare_path)
+                .difference(&before)
+                .filter(|file| file.extension().is_some_and(|ext| ext == "pack"))
+                .cloned()
+                .collect();
+            assert_eq!(added.len(), 1, "one pack for the single new blob");
+            let mut idx = bare_path.join("objects/pack").join(&added[0]);
+            idx.set_extension("idx");
+            let output = std::process::Command::new("git")
+                .args(["verify-pack", "-v"])
+                .arg(&idx)
+                .output()
+                .unwrap();
+            let blobs = String::from_utf8(output.stdout)
+                .unwrap()
+                .lines()
+                .filter(|line| line.contains(" blob "))
+                .count();
+            assert_eq!(blobs, 1);
+            for (name, content) in [
+                ("copy.json", &b"document 0"[..]),
+                ("copy2.json", b"document 0"),
+                ("new.json", b"new"),
+                ("new2.json", b"new"),
+            ] {
+                assert_eq!(
+                    read_head_blob(&bare_path, &format!("example.com/advisories/{name}"))
+                        .unwrap()
+                        .unwrap(),
+                    content
+                );
             }
         }
     }
