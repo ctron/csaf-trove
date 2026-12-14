@@ -6,6 +6,7 @@ pub mod diff_view;
 pub mod doc_profile_badge;
 pub mod document_checks;
 pub mod empty_state;
+pub mod job_phases;
 pub mod note_indicator;
 pub mod pagination;
 pub mod profile_badge;

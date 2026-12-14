@@ -21,6 +21,7 @@ use actix_web::{
 };
 use csaf_trove_common::startup::StartupStatus;
 use std::sync::Arc;
+use time::Duration;
 use tokio::{sync::watch, task::spawn_blocking};
 
 /// Path prefixes that are unavailable until startup has finished.
@@ -169,22 +170,27 @@ async fn restore_jobs(state: &AppState) {
     for (i, ss) in sync_states.into_iter().enumerate() {
         state.startup.progress(i as u64, total);
         if let Some(last_sync) = ss.last_sync {
-            let duration = state
+            let run = state
                 .storage
-                .last_sync_duration(&ss.domain)
+                .last_sync_run(&ss.domain)
                 .await
                 .unwrap_or_else(|e| {
-                    tracing::warn!("Failed to load last sync duration for {}: {e}", ss.domain);
+                    tracing::warn!("Failed to load last sync run for {}: {e}", ss.domain);
                     None
-                })
+                });
+            let duration = run
+                .as_ref()
+                .and_then(|run| run.duration_ms)
+                .map(Duration::milliseconds)
                 .unwrap_or_default();
-            restored.push((ss, last_sync, duration));
+            let phases = run.map(|run| run.phases).unwrap_or_default();
+            restored.push((ss, last_sync, duration, phases));
         }
     }
     state.startup.progress(total, total);
 
     let mut jobs = state.jobs.write().await;
-    for (ss, last_sync, duration) in restored {
+    for (ss, last_sync, duration, phases) in restored {
         jobs.insert(
             ss.domain.clone(),
             JobStatus {
@@ -203,7 +209,8 @@ async fn restore_jobs(state: &AppState) {
                 phase_current: 0,
                 phase_total: 0,
                 error: None,
-                completed_phases: vec![],
+                completed_phases: phases,
+                planned_phases: vec![],
                 last_completed_at: Some(last_sync),
                 phase_started_at: None,
             },

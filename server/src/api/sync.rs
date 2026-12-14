@@ -109,6 +109,7 @@ pub(crate) async fn build_status_entries(state: &AppState) -> HashMap<String, Sy
                         phase_total: 0,
                         error: None,
                         completed_phases: vec![],
+                        planned_phases: vec![],
                         last_completed_at: None,
                         phase_started_at: None,
                     },

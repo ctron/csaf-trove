@@ -315,23 +315,20 @@ impl AppState {
         let mut jobs = self.jobs.write().await;
         if let Some(job) = jobs.get_mut(domain) {
             if let Some(phase) = phase.filter(|phase| job.phase != Some(*phase)) {
-                if let Some(old) = job.phase.take() {
-                    let elapsed_ms = job
-                        .phase_started_at
-                        .map(|start| (OffsetDateTime::now_utc() - start).whole_milliseconds());
+                let now = OffsetDateTime::now_utc();
+                if let Some(old) = job.complete_phase(now) {
                     let memory = memory::usage();
                     tracing::info!(
                         domain,
-                        phase = %old,
-                        elapsed_ms,
+                        phase = %old.phase,
+                        elapsed_ms = (old.completed_at - old.started_at).whole_milliseconds(),
                         rss_mib = memory.map(|m| m.rss_mib),
                         peak_mib = memory.map(|m| m.peak_mib),
                         "Provider phase complete"
                     );
-                    job.completed_phases.push(old);
                 }
                 job.phase = Some(phase);
-                job.phase_started_at = Some(OffsetDateTime::now_utc());
+                job.phase_started_at = Some(now);
                 job.documents_total = 0;
                 job.distributions_total = 0;
                 job.distribution_index = 0;
@@ -355,8 +352,10 @@ impl AppState {
         let mut jobs = self.jobs.write().await;
         if let Some(job) = jobs.get_mut(domain) {
             if job.phase == Some(PipelinePhase::Discover) {
-                job.completed_phases.push(PipelinePhase::Discover);
+                let now = OffsetDateTime::now_utc();
+                job.complete_phase(now);
                 job.phase = Some(PipelinePhase::Sync);
+                job.phase_started_at = Some(now);
             }
             job.documents_total += doc_count as u64;
             job.distributions_total = distributions_total;

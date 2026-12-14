@@ -17,6 +17,7 @@ mod m20240111_000011_document_checks;
 mod m20240112_000012_document_vulnerabilities;
 mod m20240113_000013_missing_documents;
 mod m20240114_000014_document_check_indexes;
+mod m20240115_000015_sync_run_phases;
 
 /// Migrator that applies all schema migrations in order.
 pub struct Migrator;
@@ -38,6 +39,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20240112_000012_document_vulnerabilities::Migration),
             Box::new(m20240113_000013_missing_documents::Migration),
             Box::new(m20240114_000014_document_check_indexes::Migration),
+            Box::new(m20240115_000015_sync_run_phases::Migration),
         ]
     }
 }

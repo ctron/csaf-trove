@@ -81,6 +81,61 @@ pub enum PipelinePhase {
     Report,
 }
 
+impl PipelinePhase {
+    /// Phases of a sync job, in execution order; some are skipped when there is nothing to do.
+    pub const SYNC_PLAN: &[Self] = &[
+        Self::Maintenance,
+        Self::Checkout,
+        Self::Discover,
+        Self::Sync,
+        Self::Commit,
+        Self::CleanSelection,
+        Self::SelectInputs,
+        Self::ScanHistory,
+        Self::ResolveChanges,
+        Self::CheckRecoveredDownloads,
+        Self::CleanValidationFiles,
+        Self::CountValidationFiles,
+        Self::ExtractValidationFiles,
+        Self::CleanResults,
+        Self::Validate,
+        Self::VersionCounts,
+        Self::Summary,
+        Self::Report,
+    ];
+
+    /// Phases of a revalidation job, in execution order; nothing is fetched or committed.
+    pub const REVALIDATION_PLAN: &[Self] = &[
+        Self::Checkout,
+        Self::CleanSelection,
+        Self::SelectInputs,
+        Self::ScanHistory,
+        Self::ResolveChanges,
+        Self::CheckRecoveredDownloads,
+        Self::CleanValidationFiles,
+        Self::CountValidationFiles,
+        Self::ExtractValidationFiles,
+        Self::CleanResults,
+        Self::Validate,
+        Self::VersionCounts,
+        Self::Summary,
+        Self::Report,
+    ];
+}
+
+/// Start and end of a completed pipeline phase.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhaseTiming {
+    /// The completed phase.
+    pub phase: PipelinePhase,
+    /// When the phase started.
+    #[serde(with = "time::serde::rfc3339")]
+    pub started_at: OffsetDateTime,
+    /// When the phase completed.
+    #[serde(with = "time::serde::rfc3339")]
+    pub completed_at: OffsetDateTime,
+}
+
 /// Generic paginated response wrapper.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Paginated<T> {
@@ -122,4 +177,7 @@ pub struct CommitInfo {
     /// Documents the provider reported as not found, if recorded.
     #[serde(default)]
     pub documents_missing: Option<u64>,
+    /// Completed phases with their start and end; empty for older runs.
+    #[serde(default)]
+    pub phases: Vec<PhaseTiming>,
 }

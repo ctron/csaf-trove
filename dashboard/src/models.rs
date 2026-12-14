@@ -1,5 +1,5 @@
 use csaf_trove_common::document_checks::{DocumentCheckSummary, DocumentChecks};
-use csaf_trove_common::{PipelinePhase, SyncPoint};
+use csaf_trove_common::{PhaseTiming, PipelinePhase, SyncPoint};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -174,9 +174,15 @@ pub struct JobStatus {
     #[serde(default)]
     pub phase_total: u64,
     pub error: Option<String>,
-    /// Pipeline phases that have already completed.
+    /// Pipeline phases that have already completed, with their start and end.
     #[serde(default)]
-    pub completed_phases: Vec<PipelinePhase>,
+    pub completed_phases: Vec<PhaseTiming>,
+    /// Phases this kind of job runs through in order; empty when unknown.
+    #[serde(default)]
+    pub planned_phases: Vec<PipelinePhase>,
+    /// When the current phase started.
+    #[serde(default)]
+    pub phase_started_at: Option<String>,
     /// Elapsed seconds (running) or total seconds (completed/failed).
     pub duration_seconds: Option<f64>,
     /// Elapsed time in the current phase.

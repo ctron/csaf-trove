@@ -196,6 +196,11 @@ async fn run_job(state: &Arc<AppState>, source: &Source, kind: JobKind) -> Resul
         phase_total: 0,
         error: None,
         completed_phases: vec![],
+        planned_phases: match kind {
+            JobKind::Sync => PipelinePhase::SYNC_PLAN,
+            JobKind::Revalidate => PipelinePhase::REVALIDATION_PLAN,
+        }
+        .to_vec(),
         last_completed_at: last_completed,
         phase_started_at: Some(now),
     };
@@ -225,14 +230,14 @@ async fn run_job(state: &Arc<AppState>, source: &Source, kind: JobKind) -> Resul
                 phase_total: 0,
                 error: None,
                 completed_phases: vec![],
+                planned_phases: vec![],
                 last_completed_at: None,
                 phase_started_at: None,
             });
             job.status = JobPhase::Completed;
-            job.completed_at = Some(OffsetDateTime::now_utc());
-            if let Some(last) = job.phase.take() {
-                job.completed_phases.push(last);
-            }
+            let now = OffsetDateTime::now_utc();
+            job.completed_at = Some(now);
+            job.complete_phase(now);
             state.update_job(domain, job.clone()).await;
             persist_job_counts(state, domain, &job).await;
             tracing::info!("Pipeline for {domain} completed");
@@ -255,6 +260,7 @@ async fn run_job(state: &Arc<AppState>, source: &Source, kind: JobKind) -> Resul
                 phase_total: 0,
                 error: None,
                 completed_phases: vec![],
+                planned_phases: vec![],
                 last_completed_at: None,
                 phase_started_at: None,
             });
@@ -303,6 +309,7 @@ async fn persist_job_counts(state: &Arc<AppState>, domain: &str, job: &JobStatus
             job.documents_synced,
             job.documents_missing,
             duration,
+            &job.completed_phases,
         )
         .await
     {

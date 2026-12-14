@@ -12,6 +12,8 @@ pub struct Model {
     pub duration_ms: Option<i64>,
     /// Documents reported as not found during the run; absent for older runs.
     pub documents_missing: Option<i64>,
+    /// JSON list of completed phases with their start and end; absent for older runs.
+    pub phases: Option<String>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

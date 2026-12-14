@@ -2,11 +2,14 @@ use crate::{
     components::{
         badge::{Badge, BadgeVariant},
         breadcrumb::{Breadcrumb, BreadcrumbCurrent, BreadcrumbItem},
+        job_phases::{JobPhases, RecordedPhases, format_timestamp},
         pagination::Pagination,
+        section_heading::SubHeading,
         table::{Table, Tbody, Td, Th, Thead},
     },
     format::format_number,
-    models::encode_path_segment,
+    models::{JobStatus, encode_path_segment},
+    pages::sync_status::connect_ws,
 };
 use csaf_trove_common::{CommitInfo, Paginated, format_duration_hms};
 use leptos::prelude::*;
@@ -14,7 +17,7 @@ use leptos_router::{
     NavigateOptions,
     hooks::{query_signal_with_options, use_params_map},
 };
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 /// Fetches paginated sync history from the API.
 async fn fetch_sync_history(
@@ -59,11 +62,17 @@ pub fn SyncDetailPage() -> impl IntoView {
     let offset = Signal::derive(move || offset_param.get().unwrap_or(0));
     let limit = 10u64;
 
+    // Sync run whose phases are shown below its history row.
+    let expanded = RwSignal::new(None::<String>);
     let history = LocalResource::new(move || {
         let d = domain();
         let o = offset.get();
         async move { fetch_sync_history(d, o, limit).await }
     });
+
+    let jobs = RwSignal::new(HashMap::<String, JobStatus>::new());
+    connect_ws(jobs);
+    let job = move || jobs.with(|jobs| jobs.get(&domain()).cloned());
 
     view! {
         <div>
@@ -71,6 +80,34 @@ pub fn SyncDetailPage() -> impl IntoView {
                 <BreadcrumbItem href=Signal::derive(|| "/sync".to_string())>"Sync Status"</BreadcrumbItem>
                 <BreadcrumbCurrent>{move || domain()}</BreadcrumbCurrent>
             </Breadcrumb>
+
+            {move || job().map(|job| {
+                let running = job.status == "running";
+                let (variant, heading) = match job.status.as_str() {
+                    "running" => (BadgeVariant::Warning, "Current run"),
+                    "completed" => (BadgeVariant::Success, "Latest run"),
+                    "failed" => (BadgeVariant::Danger, "Latest run"),
+                    _ => (BadgeVariant::Neutral, "Latest run"),
+                };
+                let duration = job
+                    .duration_seconds
+                    .map(|s| format_duration_hms(Duration::from_secs_f64(s.max(0.0)), false))
+                    .unwrap_or_else(|| "-".to_string());
+                let duration_label = if running { "Running for" } else { "Took" };
+                let status = job.status.clone();
+                let error = job.error.clone();
+                view! {
+                    <SubHeading>{heading}</SubHeading>
+                    <p class="text-sm text-gray-600 dark:text-gray-300 mb-3">
+                        <Badge variant=variant>{status}</Badge>
+                        " Started " {format_timestamp(&job.started_at)} " UTC \u{b7} " {duration_label} " " {duration}
+                    </p>
+                    {error.map(|e| view! { <p role="alert" class="text-red-500 dark:text-red-400 mb-3">{e}</p> })}
+                    <JobPhases job=job />
+                }
+            })}
+
+            <SubHeading>"History"</SubHeading>
 
             <Transition fallback=|| view! { <p class="text-gray-500 dark:text-gray-400 text-center py-12">"Loading..."</p> }>
                 {move || history.get().map(|result| match result {
@@ -93,6 +130,7 @@ pub fn SyncDetailPage() -> impl IntoView {
                                         <Th>"Duration"</Th>
                                         <Th>"Documents Changed"</Th>
                                         <Th>"Missing"</Th>
+                                        <Th>"Phases"</Th>
                                     </tr>
                                 </Thead>
                                 <Tbody>
@@ -119,6 +157,11 @@ pub fn SyncDetailPage() -> impl IntoView {
                                             };
                                             view! { <Badge variant=variant>{format_number(missing)}</Badge> }
                                         });
+                                        let id = entry.id.clone();
+                                        let toggle_id = id.clone();
+                                        let is_expanded = Memo::new(move |_| expanded.with(|e| e.as_ref() == Some(&id)));
+                                        let phases = entry.phases;
+                                        let has_phases = !phases.is_empty();
                                         view! {
                                             <tr>
                                                 <Td>{entry.id}</Td>
@@ -126,7 +169,29 @@ pub fn SyncDetailPage() -> impl IntoView {
                                                 <Td class="whitespace-nowrap">{format_duration(entry.duration_ms)}</Td>
                                                 <Td><Badge variant=variant>{format_number(entry.files_changed as u64)}</Badge></Td>
                                                 <Td>{missing.map(IntoAny::into_any).unwrap_or_else(|| "\u{2014}".into_any())}</Td>
+                                                <Td>
+                                                    {has_phases.then(|| {
+                                                        view! {
+                                                            <button
+                                                                class="px-2 py-1 text-sm text-gray-500 rounded-md dark:hover:bg-gray-800 dark:text-gray-300 hover:bg-gray-100 cursor-pointer"
+                                                                aria-expanded=move || is_expanded.get().to_string()
+                                                                on:click=move |_| expanded.update(|e| {
+                                                                    *e = if e.as_ref() == Some(&toggle_id) { None } else { Some(toggle_id.clone()) };
+                                                                })
+                                                            >
+                                                                {move || if is_expanded.get() { "Hide" } else { "Show" }}
+                                                            </button>
+                                                        }
+                                                    })}
+                                                </Td>
                                             </tr>
+                                            <Show when=move || is_expanded.get()>
+                                                <tr>
+                                                    <td colspan="6" class="px-4 py-4 bg-gray-50 dark:bg-gray-800">
+                                                        <RecordedPhases phases=phases.clone() />
+                                                    </td>
+                                                </tr>
+                                            </Show>
                                         }
                                     }).collect::<Vec<_>>()}
                                 </Tbody>

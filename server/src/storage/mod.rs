@@ -27,7 +27,9 @@ use crate::models::{
 use crate::pipeline::sync::RetrievalFailure;
 use anyhow::Result;
 use cache::{CacheConfig, CveSearchCache, SummaryIndex};
-use csaf_trove_common::{Paginated, SyncPoint, provider_metadata::MetadataReport};
+use csaf_trove_common::{
+    CommitInfo, Paginated, PhaseTiming, SyncPoint, provider_metadata::MetadataReport,
+};
 use db::DbPool;
 pub use documents::ProviderInfo;
 use futures_util::{StreamExt, TryStreamExt, stream};
@@ -355,10 +357,7 @@ impl Storage {
     }
 
     /// Returns recent sync run history for a provider from the database.
-    pub async fn provider_history(
-        &self,
-        domain: &str,
-    ) -> Result<Option<Vec<csaf_trove_common::CommitInfo>>> {
+    pub async fn provider_history(&self, domain: &str) -> Result<Option<Vec<CommitInfo>>> {
         let Some(db) = self.db.get_if_exists(domain).await? else {
             return Ok(None);
         };
@@ -385,7 +384,7 @@ impl Storage {
         Ok(Some(points))
     }
 
-    /// Records a completed sync run with the number of changed and missing documents and its duration.
+    /// Records a completed sync run with its changed and missing documents, duration and phases.
     pub async fn save_sync_run(
         &self,
         domain: &str,
@@ -393,6 +392,7 @@ impl Storage {
         documents_changed: u64,
         documents_missing: u64,
         duration: Duration,
+        phases: &[PhaseTiming],
     ) -> Result<()> {
         let db = self.db.get(domain).await?;
         documents::save_sync_run(
@@ -401,16 +401,17 @@ impl Storage {
             documents_changed,
             documents_missing,
             duration,
+            phases,
         )
         .await
     }
 
-    /// Returns the duration of the most recent sync run of a provider, if recorded.
-    pub async fn last_sync_duration(&self, domain: &str) -> Result<Option<Duration>> {
+    /// Returns the most recent sync run of a provider, if any was recorded.
+    pub async fn last_sync_run(&self, domain: &str) -> Result<Option<CommitInfo>> {
         let Some(db) = self.db.get_if_exists(domain).await? else {
             return Ok(None);
         };
-        documents::load_last_sync_duration(&db).await
+        Ok(documents::load_sync_runs(&db, 1).await?.into_iter().next())
     }
 
     /// Loads the sync state for a provider, creating a default if absent.
@@ -518,7 +519,7 @@ impl Storage {
         domain: &str,
         offset: u64,
         limit: u64,
-    ) -> Result<Option<Paginated<csaf_trove_common::CommitInfo>>> {
+    ) -> Result<Option<Paginated<CommitInfo>>> {
         let Some(db) = self.db.get_if_exists(domain).await? else {
             return Ok(Some(Paginated {
                 items: vec![],

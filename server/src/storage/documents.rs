@@ -20,7 +20,7 @@ use crate::{
     pipeline::sync::RetrievalFailure,
 };
 use csaf_trove_common::{
-    CommitInfo, Paginated, SyncPoint,
+    CommitInfo, Paginated, PhaseTiming, SyncPoint,
     document_checks::{CheckOutcome, CheckStatus, DocumentCheckSummary, DocumentChecks},
 };
 use csaf_trove_entity::{
@@ -891,19 +891,21 @@ pub async fn distribution_health(
         .unwrap_or((0, 0, None, None, None)))
 }
 
-/// Records a completed sync run with the number of changed and missing documents and its duration.
+/// Records a completed sync run with its changed and missing documents, duration and phases.
 pub async fn save_sync_run(
     db: &DatabaseConnection,
     timestamp: OffsetDateTime,
     documents_changed: u64,
     documents_missing: u64,
     duration: Duration,
+    phases: &[PhaseTiming],
 ) -> Result<()> {
     sync_run::ActiveModel {
         timestamp: Set(timestamp),
         documents_changed: Set(documents_changed as i64),
         duration_ms: Set(Some(duration.whole_milliseconds() as i64)),
         documents_missing: Set(Some(documents_missing as i64)),
+        phases: Set(Some(serde_json::to_string(phases)?)),
         ..Default::default()
     }
     .insert(db)
@@ -911,16 +913,27 @@ pub async fn save_sync_run(
     Ok(())
 }
 
-/// Loads the duration of the most recent sync run, if it was recorded.
-pub async fn load_last_sync_duration(db: &DatabaseConnection) -> Result<Option<Duration>> {
-    let row = sync_run::Entity::find()
-        .order_by_desc(sync_run::Column::Id)
-        .one(db)
-        .await?;
-
-    Ok(row
-        .and_then(|row| row.duration_ms)
-        .map(Duration::milliseconds))
+/// Converts a stored sync run, keeping the run when its phases cannot be read.
+fn commit_info(row: sync_run::Model) -> CommitInfo {
+    let phases = row
+        .phases
+        .as_deref()
+        .map(|phases| {
+            serde_json::from_str(phases).unwrap_or_else(|error| {
+                tracing::warn!(id = row.id, "Ignoring unreadable sync run phases: {error}");
+                Vec::new()
+            })
+        })
+        .unwrap_or_default();
+    CommitInfo {
+        id: row.id.to_string(),
+        message: String::new(),
+        timestamp: row.timestamp,
+        files_changed: row.documents_changed as usize,
+        duration_ms: row.duration_ms,
+        documents_missing: row.documents_missing.map(|n| n as u64),
+        phases,
+    }
 }
 
 /// Loads the most recent sync runs for a provider.
@@ -930,20 +943,7 @@ pub async fn load_sync_runs(db: &DatabaseConnection, max_entries: u64) -> Result
         .limit(max_entries)
         .all(db)
         .await?;
-
-    let entries = rows
-        .into_iter()
-        .map(|row| CommitInfo {
-            id: row.id.to_string(),
-            message: String::new(),
-            timestamp: row.timestamp,
-            files_changed: row.documents_changed as usize,
-            duration_ms: row.duration_ms,
-            documents_missing: row.documents_missing.map(|n| n as u64),
-        })
-        .collect();
-
-    Ok(entries)
+    Ok(rows.into_iter().map(commit_info).collect())
 }
 
 /// Loads a paginated list of sync runs for a provider.
@@ -961,20 +961,8 @@ pub async fn load_sync_runs_paginated(
         .all(db)
         .await?;
 
-    let items = rows
-        .into_iter()
-        .map(|row| CommitInfo {
-            id: row.id.to_string(),
-            message: String::new(),
-            timestamp: row.timestamp,
-            files_changed: row.documents_changed as usize,
-            duration_ms: row.duration_ms,
-            documents_missing: row.documents_missing.map(|n| n as u64),
-        })
-        .collect();
-
     Ok(Paginated {
-        items,
+        items: rows.into_iter().map(commit_info).collect(),
         total,
         offset,
         limit,

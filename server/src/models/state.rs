@@ -1,4 +1,4 @@
-use csaf_trove_common::PipelinePhase;
+use csaf_trove_common::{PhaseTiming, PipelinePhase};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
@@ -78,15 +78,32 @@ pub struct JobStatus {
     pub phase_total: u64,
     /// Error message if the job failed.
     pub error: Option<String>,
-    /// Pipeline phases that have already completed.
+    /// Pipeline phases that have already completed, with their start and end.
     #[serde(default)]
-    pub completed_phases: Vec<PipelinePhase>,
+    pub completed_phases: Vec<PhaseTiming>,
+    /// Phases this kind of job runs through in order; empty when unknown.
+    #[serde(default)]
+    pub planned_phases: Vec<PipelinePhase>,
     /// When the previous run completed (carried forward when a new run starts).
     #[serde(skip)]
     pub last_completed_at: Option<OffsetDateTime>,
-    /// When the current pipeline phase began (used for ETA calculation).
-    #[serde(skip)]
+    /// When the current pipeline phase began.
+    #[serde(default, with = "time::serde::rfc3339::option")]
     pub phase_started_at: Option<OffsetDateTime>,
+}
+
+impl JobStatus {
+    /// Records the current phase as completed at `now`, returning it.
+    pub fn complete_phase(&mut self, now: OffsetDateTime) -> Option<PhaseTiming> {
+        let phase = self.phase.take()?;
+        let timing = PhaseTiming {
+            phase,
+            started_at: self.phase_started_at.unwrap_or(now),
+            completed_at: now,
+        };
+        self.completed_phases.push(timing.clone());
+        Some(timing)
+    }
 }
 
 /// Lifecycle phases of a pipeline job.

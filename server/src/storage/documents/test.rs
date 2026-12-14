@@ -8,7 +8,7 @@ use super::{
 };
 use crate::pipeline::sync::RetrievalFailure;
 use csaf_trove_common::{
-    CommitInfo,
+    CommitInfo, PhaseTiming, PipelinePhase,
     document_checks::{CheckDetail, CheckOutcome, CheckStatus, DocumentChecks},
 };
 use csaf_trove_entity::{document, sync_run};
@@ -34,17 +34,32 @@ async fn sync_history_durations() {
     .insert(&db)
     .await
     .unwrap();
-    save_sync_run(&db, timestamp, 5, 2, Duration::milliseconds(135_250))
-        .await
-        .unwrap();
+    let phases = [PhaseTiming {
+        phase: PipelinePhase::Sync,
+        started_at: timestamp - Duration::seconds(90),
+        completed_at: timestamp,
+    }];
+    save_sync_run(
+        &db,
+        timestamp,
+        5,
+        2,
+        Duration::milliseconds(135_250),
+        &phases,
+    )
+    .await
+    .unwrap();
 
     let recent = load_sync_runs(&db, 10).await.unwrap();
     assert_eq!(recent.len(), 2);
     assert_eq!(recent[0].duration_ms, Some(135_250));
     assert_eq!(recent[0].files_changed, 5);
     assert_eq!(recent[0].documents_missing, Some(2));
+    // Timestamps keep sub-second precision through the JSON round trip.
+    assert_eq!(recent[0].phases, phases);
     assert_eq!(recent[1].duration_ms, None);
     assert_eq!(recent[1].documents_missing, None);
+    assert!(recent[1].phases.is_empty());
     assert_eq!(load_sync_runs(&db, 1).await.unwrap().len(), 1);
 
     let page = load_sync_runs_paginated(&db, 0, 1).await.unwrap();
@@ -53,6 +68,7 @@ async fn sync_history_durations() {
     assert_eq!(page.items[0].id, recent[0].id);
     assert_eq!(page.items[0].duration_ms, Some(135_250));
     assert_eq!(page.items[0].documents_missing, Some(2));
+    assert_eq!(page.items[0].phases, phases);
     let legacy_page = load_sync_runs_paginated(&db, 1, 1).await.unwrap();
     assert_eq!(legacy_page.items[0].id, recent[1].id);
     assert_eq!(legacy_page.items[0].duration_ms, None);
@@ -62,7 +78,9 @@ async fn sync_history_durations() {
     assert_eq!(json["duration_ms"], 135_250);
     json.as_object_mut().unwrap().remove("duration_ms");
     json.as_object_mut().unwrap().remove("documents_missing");
+    json.as_object_mut().unwrap().remove("phases");
     let legacy = serde_json::from_value::<CommitInfo>(json).unwrap();
+    assert!(legacy.phases.is_empty());
     assert!(legacy.duration_ms.is_none());
     assert!(legacy.documents_missing.is_none());
 }

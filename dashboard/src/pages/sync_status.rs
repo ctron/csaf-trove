@@ -167,7 +167,7 @@ fn ws_url() -> Option<String> {
 /// Opens a WebSocket connection and updates the jobs signal on incoming messages.
 ///
 /// Automatically reconnects after a 2-second delay on close.
-fn connect_ws(jobs: RwSignal<HashMap<String, JobStatus>>) {
+pub(crate) fn connect_ws(jobs: RwSignal<HashMap<String, JobStatus>>) {
     let Some(url) = ws_url() else {
         return;
     };

@@ -35,8 +35,20 @@ async fn blocking_progress_preserves_phase_transitions() {
     let job = state.get_job(&source.domain).await.unwrap();
     assert_eq!(job.phase, Some(PipelinePhase::ResolveChanges));
     assert_eq!(
-        job.completed_phases,
+        job.completed_phases
+            .iter()
+            .map(|timing| timing.phase)
+            .collect::<Vec<_>>(),
         [PipelinePhase::SelectInputs, PipelinePhase::ScanHistory]
+    );
+    // Each phase ends when the next one starts.
+    assert_eq!(
+        job.completed_phases[0].completed_at,
+        job.completed_phases[1].started_at
+    );
+    assert_eq!(
+        job.completed_phases[1].completed_at,
+        job.phase_started_at.unwrap()
     );
     assert_eq!((job.phase_current, job.phase_total), (10, 10));
     let started = job.phase_started_at;
