@@ -2,9 +2,9 @@ use crate::{
     components::{
         badge::{Badge, BadgeVariant},
         breadcrumb::{Breadcrumb, BreadcrumbCurrent, BreadcrumbItem},
+        content_tabs::{ContentTab, ContentTabs},
         job_phases::{JobPhases, RecordedPhases, format_timestamp},
         pagination::Pagination,
-        section_heading::SubHeading,
         table::{Table, Tbody, Td, Th, Thead},
     },
     format::format_number,
@@ -70,6 +70,15 @@ pub fn SyncDetailPage() -> impl IntoView {
         async move { fetch_sync_history(d, o, limit).await }
     });
 
+    let (tab_param, set_tab_param) = query_signal_with_options::<String>(
+        "tab",
+        NavigateOptions {
+            scroll: false,
+            ..Default::default()
+        },
+    );
+    let history_tab = Signal::derive(move || tab_param.get().as_deref() == Some("history"));
+
     let jobs = RwSignal::new(HashMap::<String, JobStatus>::new());
     connect_ws(jobs);
     let job = move || jobs.with(|jobs| jobs.get(&domain()).cloned());
@@ -81,13 +90,25 @@ pub fn SyncDetailPage() -> impl IntoView {
                 <BreadcrumbCurrent>{move || domain()}</BreadcrumbCurrent>
             </Breadcrumb>
 
+            <ContentTabs>
+                <ContentTab
+                    active=Signal::derive(move || !history_tab.get())
+                    on_click=Callback::new(move |_| set_tab_param.set(None))
+                >{move || if job().is_some_and(|job| job.status == "running") { "Current run" } else { "Latest run" }}</ContentTab>
+                <ContentTab
+                    active=history_tab
+                    on_click=Callback::new(move |_| set_tab_param.set(Some("history".to_string())))
+                >"History"</ContentTab>
+            </ContentTabs>
+
+            <div class:hidden=move || history_tab.get()>
             {move || job().map(|job| {
                 let running = job.status == "running";
-                let (variant, heading) = match job.status.as_str() {
-                    "running" => (BadgeVariant::Warning, "Current run"),
-                    "completed" => (BadgeVariant::Success, "Latest run"),
-                    "failed" => (BadgeVariant::Danger, "Latest run"),
-                    _ => (BadgeVariant::Neutral, "Latest run"),
+                let variant = match job.status.as_str() {
+                    "running" => BadgeVariant::Warning,
+                    "completed" => BadgeVariant::Success,
+                    "failed" => BadgeVariant::Danger,
+                    _ => BadgeVariant::Neutral,
                 };
                 let duration = job
                     .duration_seconds
@@ -97,18 +118,19 @@ pub fn SyncDetailPage() -> impl IntoView {
                 let status = job.status.clone();
                 let error = job.error.clone();
                 view! {
-                    <SubHeading>{heading}</SubHeading>
                     <p class="text-sm text-gray-600 dark:text-gray-300 mb-3">
                         <Badge variant=variant>{status}</Badge>
                         " Started " {format_timestamp(&job.started_at)} " UTC \u{b7} " {duration_label} " " {duration}
                     </p>
                     {error.map(|e| view! { <p role="alert" class="text-red-500 dark:text-red-400 mb-3">{e}</p> })}
                     <JobPhases job=job />
-                }
-            })}
+                }.into_any()
+            }).unwrap_or_else(|| view! {
+                <p class="text-gray-500 dark:text-gray-400 text-center py-12">"No run information available."</p>
+            }.into_any())}
+            </div>
 
-            <SubHeading>"History"</SubHeading>
-
+            <div class:hidden=move || !history_tab.get()>
             <Transition fallback=|| view! { <p class="text-gray-500 dark:text-gray-400 text-center py-12">"Loading..."</p> }>
                 {move || history.get().map(|result| match result {
                     Ok(page) => {
@@ -213,6 +235,7 @@ pub fn SyncDetailPage() -> impl IntoView {
                     }.into_any(),
                 })}
             </Transition>
+            </div>
         </div>
     }
 }
