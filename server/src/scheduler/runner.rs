@@ -36,10 +36,6 @@ use std::{
 use time::OffsetDateTime;
 use tokio::{pin, runtime::Handle, select, task::spawn_blocking, time::sleep};
 
-mod validation_identity;
-
-use validation_identity::dependency_fingerprint;
-
 /// One coherent progress sample from blocking work.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct ProgressSample {
@@ -466,18 +462,20 @@ async fn run_revalidation(state: &Arc<AppState>, source: &Source) -> Result<()> 
     Ok(())
 }
 
-/// Identifies validation logic, dependency versions and effective signature policy.
-fn validator_identity(source: &Source) -> Result<String> {
+/// Bump when validation or integrity checks, the persisted result format, or the behavior of a
+/// validation dependency (csaf-rs, csaf-walker, sequoia-openpgp) change.
+///
+/// Changing it forces every provider to be fully revalidated on its next run. Dependency updates
+/// alone do not, so a routine lockfile refresh keeps the stored results.
+const VALIDATION_REVISION: u32 = 5;
+
+/// Identifies the validation logic and effective signature policy.
+fn validator_identity(source: &Source) -> String {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
-    /// Bump when validation or integrity checks, or the persisted result format, change.
-    ///
-    /// Changing it forces every provider to be fully revalidated on its next run.
-    const VALIDATION_REVISION: u32 = 5;
     hash.update(VALIDATION_REVISION.to_le_bytes());
-    hash.update(dependency_fingerprint(include_str!("../../../Cargo.lock"))?);
     hash.update([u8::from(source.accept_v3_signatures)]);
-    Ok(hex::encode(hash.finalize()))
+    hex::encode(hash.finalize())
 }
 
 /// Logs elapsed time and outcome even when a processing step returns an error.
@@ -526,7 +524,7 @@ async fn process_snapshot(
         state.storage.clear_processing_checkpoint(domain).await?;
     }
     let repo = state.storage.repo_path(domain);
-    let identity = validator_identity(source)?;
+    let identity = validator_identity(source);
     let selection_repo = repo.clone();
     state
         .update_job_phase(domain, PipelinePhase::CleanSelection)
